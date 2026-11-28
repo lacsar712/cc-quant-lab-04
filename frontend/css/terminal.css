@@ -309,3 +309,21 @@ body {
     grid-template-columns: 1fr;
   }
 }
+.halfstate-banner {
+  border: 1px solid var(--red);
+  color: var(--red);
+  padding: 0.5rem 0.75rem;
+  margin: 0.6rem 0;
+  font-size: 0.88rem;
+}
+
+.halfstate-banner ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.halfstate-ok {
+  color: var(--green-light);
+  font-size: 0.85rem;
+  margin: 0.6rem 0;
+}

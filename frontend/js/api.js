@@ -71,6 +71,9 @@ export const api = {
   async trades() {
     return parseJson(await fetch("/api/sim/trades"));
   },
+  async simConsistency() {
+    return parseJson(await fetch("/api/sim/consistency"));
+  },
   async simOrder(payload) {
     const res = await fetch("/api/sim/order", {
       method: "POST",

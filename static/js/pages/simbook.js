@@ -4,7 +4,7 @@ import { fmtNum } from "../chart.js";
 export const SimbookPanel = {
   name: "SimbookPanel",
   data() {
-    return { positions: [], trades: [] };
+    return { positions: [], trades: [], consistency: { ok: true, items: [] } };
   },
   async mounted() {
     await this.refresh();
@@ -13,9 +13,16 @@ export const SimbookPanel = {
   <section>
     <h2>仿真簿</h2>
     <button @click="refresh">刷新</button>
+    <div v-if="!consistency.ok" class="halfstate-banner">
+      <strong>账实半态：成交与仓位未同成同败</strong>
+      <ul>
+        <li v-for="(it, i) in consistency.items" :key="i">{{ it.摘要 }}</li>
+      </ul>
+    </div>
+    <div v-else class="halfstate-ok">账实相符：开平成交与仓位同票同事务。</div>
     <h3>持仓</h3>
     <table class="data-table">
-      <thead><tr><th>品种</th><th>方向</th><th>手数</th><th>开仓价</th><th>浮盈</th></tr></thead>
+      <thead><tr><th>品种</th><th>方向</th><th>手数</th><th>开仓价</th><th>浮盈</th><th>回执</th></tr></thead>
       <tbody>
         <tr v-for="p in positions" :key="p.id">
           <td>{{ p.代码 }}</td>
@@ -23,6 +30,7 @@ export const SimbookPanel = {
           <td class="num">{{ p.手数 }}</td>
           <td class="num">{{ fmt(p.开仓价) }}</td>
           <td class="num">{{ fmt(p.浮盈) }}</td>
+          <td class="num">{{ p.回执号 }}</td>
         </tr>
       </tbody>
     </table>
@@ -49,8 +57,10 @@ export const SimbookPanel = {
     async refresh() {
       const pos = await api.positions();
       const tr = await api.trades();
+      const cons = await api.simConsistency();
       this.positions = pos.items || [];
       this.trades = tr.items || [];
+      this.consistency = cons || { ok: true, items: [] };
     },
   },
 };

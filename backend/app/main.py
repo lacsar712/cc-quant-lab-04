@@ -285,6 +285,16 @@ async def api_trades():
         return jsonify({"items": sim_svc.list_trades(conn)})
 
 
+@app.get("/api/sim/consistency")
+async def api_sim_consistency():
+    gate = _auth_json()
+    if gate:
+        return gate
+    with get_db() as conn:
+        items = risk_svc.check_simtx_consistency(conn)
+    return jsonify({"ok": not items, "items": items})
+
+
 @app.post("/api/sim/order")
 async def api_sim_order():
     gate = _auth_json()

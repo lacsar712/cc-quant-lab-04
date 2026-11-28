@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS 仿真仓位 (
     开仓价 REAL NOT NULL,
     浮盈 REAL NOT NULL DEFAULT 0,
     状态 TEXT NOT NULL DEFAULT '持仓',
+    回执号 TEXT,
+    平回执号 TEXT,
     开仓时间 TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (品种_id) REFERENCES 品种(id)
 );
@@ -155,9 +157,18 @@ def get_db(db_path: str | None = None):
         conn.close()
 
 
+def _ensure_sim_position_tickets(conn) -> None:
+    """老库迁移：仿真仓位补同票回执号列（开平与仓位跨表同票联查）。"""
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(仿真仓位)").fetchall()}
+    for col in ("回执号", "平回执号"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE 仿真仓位 ADD COLUMN {col} TEXT")
+
+
 def init_db(db_path: str | None = None) -> None:
     with get_db(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _ensure_sim_position_tickets(conn)
 
 
 def row_to_dict(row: sqlite3.Row | None):

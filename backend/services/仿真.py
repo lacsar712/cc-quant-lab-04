@@ -1,7 +1,7 @@
 """仿真开平仓与成交簿。"""
 from __future__ import annotations
 
-import random
+import uuid
 from datetime import datetime
 
 from app.config import Config
@@ -13,12 +13,13 @@ from services import 风控 as risk_svc
 
 
 def _ticket() -> str:
-    return "SIM" + datetime.now().strftime("%H%M%S") + str(random.randint(10000, 99999))
+    return "SIM" + datetime.now().strftime("%H%M%S") + uuid.uuid4().hex[:8].upper()
 
 
 def list_positions(conn) -> list[dict]:
     cur = conn.execute(
         """SELECT p.id, p.品种_id, p.方向, p.手数, p.开仓价, p.浮盈, p.状态, p.开仓时间,
+                  p.回执号,
                   s.代码, s.名称
            FROM 仿真仓位 p
            JOIN 品种 s ON s.id = p.品种_id
@@ -69,6 +70,12 @@ def simulate_order(
     px = float(price) if price else _last_price(conn, symbol_id)
     slip = int(rule_svc.get_rule(conn, "slippage_ticks", "2"))
     px += sym["最小跳动"] * slip * (1 if direction == "多" else -1)
+    comm_rate = float(rule_svc.get_rule(conn, "commission_rate", "0.00015"))
+    fee = round(px * lots * sym["合约乘数"] * comm_rate, 2)
+    ticket = _ticket()
+    # 同事务一把锁：BEGIN IMMEDIATE 先取写锁，风控校验、仓位核查、
+    # 成交与仓位双写全在同一事务内，同成同败，拒单不留半态行。
+    conn.execute("BEGIN IMMEDIATE")
     open_lots = conn.execute(
         "SELECT COALESCE(SUM(手数),0) c FROM 仿真仓位 WHERE 品种_id=? AND 状态='持仓'",
         (symbol_id,),
@@ -83,9 +90,17 @@ def simulate_order(
             f"品种 {sym['代码']} 请求 {offset}{lots}手",
         )
         return {"ok": False, "error": guard.get("message"), "risk": True}
-    comm_rate = float(rule_svc.get_rule(conn, "commission_rate", "0.00015"))
-    fee = round(px * lots * sym["合约乘数"] * comm_rate, 2)
-    ticket = _ticket()
+    pos = None
+    if offset == "平":
+        pos = conn.execute(
+            """SELECT id, 手数, 开仓价 FROM 仿真仓位
+               WHERE 品种_id=? AND 方向=? AND 状态='持仓' ORDER BY id LIMIT 1""",
+            (symbol_id, direction),
+        ).fetchone()
+        if not pos:
+            # 同败：一行未写，回滚释放写锁，成交表不留孤儿成交
+            conn.rollback()
+            return {"ok": False, "error": "无可平仓位"}
     conn.execute(
         """INSERT INTO 仿真成交 (品种_id, 方向, 开平, 手数, 成交价, 手续费, 回执号)
            VALUES (?,?,?,?,?,?,?)""",
@@ -93,22 +108,18 @@ def simulate_order(
     )
     if offset == "开":
         conn.execute(
-            """INSERT INTO 仿真仓位 (品种_id, 方向, 手数, 开仓价, 浮盈, 状态)
-               VALUES (?,?,?,?,0,'持仓')""",
-            (symbol_id, direction, lots, round(px, 4)),
+            """INSERT INTO 仿真仓位 (品种_id, 方向, 手数, 开仓价, 浮盈, 状态, 回执号)
+               VALUES (?,?,?,?,0,'持仓',?)""",
+            (symbol_id, direction, lots, round(px, 4), ticket),
         )
     else:
-        pos = conn.execute(
-            """SELECT id, 手数, 开仓价 FROM 仿真仓位
-               WHERE 品种_id=? AND 方向=? AND 状态='持仓' ORDER BY id LIMIT 1""",
-            (symbol_id, direction),
-        ).fetchone()
-        if not pos:
-            return {"ok": False, "error": "无可平仓位"}
         pl = (px - pos["开仓价"]) * lots * sym["合约乘数"]
         if direction == "空":
             pl = -pl
-        conn.execute("UPDATE 仿真仓位 SET 状态='已平', 浮盈=? WHERE id=?", (round(pl, 2), pos["id"]))
+        conn.execute(
+            "UPDATE 仿真仓位 SET 状态='已平', 浮盈=?, 平回执号=? WHERE id=?",
+            (round(pl, 2), ticket, pos["id"]),
+        )
     return {
         "ok": True,
         "ticket": ticket,
